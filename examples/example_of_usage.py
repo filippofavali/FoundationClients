@@ -5,9 +5,11 @@ with <PROVIDER>_API_KEY set in .env (Google uses GEMINI_API_KEY).
     python example_of_usage.py                          # every suite on every provider
     python example_of_usage.py --llm --anthropic --groq # LLM suite on Anthropic and Groq
     python example_of_usage.py --vlm --openai --show    # VLM suite on OpenAI, opening annotated images
+    python example_of_usage.py --chat --anthropic       # interactive chat with memory of the conversation
 
 Every selected suite (--llm, --vlm) runs on every selected provider. No suite flag selects both;
-no provider flag selects all of them.
+no provider flag selects all of them. --chat runs on one provider: the one given, or else the first
+with an API key set.
 """
 
 import os
@@ -268,6 +270,58 @@ LLM_TESTS = [llm_open_question, llm_structured_output]
 VLM_TESTS = [vlm_image_question, vlm_image_structured_output, vlm_bounding_boxes, vlm_grasp_affordances]
 
 
+# ---------------------------------------------------------------- interactive chat
+
+CHAT_SYSTEM_MESSAGE = "You are a helpful assistant. Answer clearly and concisely."
+CHAT_HELP = "Commands: /reset clears the history, /history prints it, /usage prints token usage, /exit quits."
+
+
+def chat(provider: str) -> bool:
+    """Interactive chat: the whole conversation is sent at every turn, so the model remembers it."""
+    llm = build_client(LLMClient, provider)
+    messages = [{"role": "system", "content": CHAT_SYSTEM_MESSAGE}]
+    print(f"Chatting with {llm.provider}/{llm.model_name}. {CHAT_HELP}")
+    while True:
+        try:
+            user_message = input("\nyou> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not user_message:
+            continue
+        if user_message in ("/exit", "/quit"):
+            break
+        if user_message == "/reset":
+            messages = messages[:1]
+            print("History cleared.")
+            continue
+        if user_message == "/history":
+            for message in messages[1:]:
+                print(f"[{message['role']}] {message['content']}")
+            continue
+        if user_message == "/usage":
+            print(llm.get_total_usage())
+            continue
+        if user_message.startswith("/"):
+            print(CHAT_HELP)
+            continue
+
+        messages.append({"role": "user", "content": user_message})
+        print("assistant> ", end="", flush=True)
+        try:
+            response = llm(messages=messages, stream=True)
+        except KeyboardInterrupt:
+            messages.pop()
+            print("\n(interrupted, message dropped from the history)")
+            continue
+        except Exception as e:
+            messages.pop()
+            print(f"\nError: {type(e).__name__}: {e} (message dropped from the history)")
+            continue
+        messages.append({"role": "assistant", "content": response})
+    return True
+
+
 # ---------------------------------------------------------------- runner
 
 def run(providers: list, suites: list, show: bool) -> bool:
@@ -310,11 +364,25 @@ def parse_args():
     for provider in MODELS:
         parser.add_argument(f"--{provider}", action="store_true", help=f"run on {provider}")
     parser.add_argument("--show", action="store_true", help="open annotated images for bounding boxes and affordances")
+    parser.add_argument("--chat", action="store_true", help="interactive chat with conversation memory, on one provider")
     return parser.parse_args()
+
+
+def pick_chat_provider(selected: list) -> str:
+    if len(selected) > 1:
+        sys.exit("--chat runs on one provider: pass a single provider flag.")
+    candidates = selected or list(MODELS)
+    for provider in candidates:
+        if os.getenv(f"{MODELS[provider][0].upper()}_API_KEY"):
+            return provider
+    sys.exit(f"No API key set for {', '.join(candidates)}.")
 
 
 if __name__ == "__main__":
     args = parse_args()
+    if args.chat:
+        selected = [provider for provider in MODELS if getattr(args, provider)]
+        sys.exit(0 if chat(pick_chat_provider(selected)) else 1)
     suites = [suite for suite in ("llm", "vlm") if getattr(args, suite)] or ["llm", "vlm"]
     providers = [provider for provider in MODELS if getattr(args, provider)] or list(MODELS)
     sys.exit(0 if run(providers, suites, args.show) else 1)
