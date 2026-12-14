@@ -179,4 +179,5 @@ python example_of_usage.py --llm --vlm --anthropic --groq
 - **Models:** set per provider in `MODELS` at the top of the script.
 - **`--show`:** opens the images annotated with boxes and grasp points.
 - **Skipped tests:** a provider without a key, Google (not implemented), the Inception VLM suite (text only), and the affordance test until `test_images/robotic_affordances.jpg` exists.
+- **`--chat`:** interactive chat on one provider (`--chat --anthropic`; with no provider flag, the first one with a key). The whole conversation is resent each turn, so the model remembers it. Replies stream live. Commands: `/reset`, `/history`, `/usage`, `/exit`.
 - **Output:** a PASS/FAIL/SKIP summary with time and tokens per test. The exit code is non-zero if anything failed.
